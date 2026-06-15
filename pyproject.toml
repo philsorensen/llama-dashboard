@@ -1,0 +1,12 @@
+[project]
+name = "llama-dashboard"
+version = "0.1.0"
+description = "A basic web app for monitoring llama.cpp metrics"
+dependencies = [
+    "quart>=0.18.0",
+    "httpx>=0.25.0",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"

@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Llama.cpp Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            solar: {
+              base03:  '#002b36', base02:  '#073642', base01:  '#586e75',
+              base00:  '#657b83', base0:   '#839496', base1:   '#93a1a1',
+              base2:   '#eee8d5', base3:   '#fdf6e3',
+              yellow:  '#b58900', orange:  '#cb4b16', red:     '#dc322f',
+              magenta: '#d33682', violet:  '#6c71c4', blue:    '#268bd2',
+              cyan:    '#2aa198', green:   '#859900',
+            }
+          }
+        }
+      }
+    }
+    </script>
+    <style>
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { animation: spin 1s linear infinite; }
+    canvas { max-height: 300px; }
+    .status-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      display: inline-block; margin-right: 6px;
+    }
+    .status-ok   { background: #859900; box-shadow: 0 0 4px #859900; }
+    .status-err  { background: #dc322f; box-shadow: 0 0 4px #dc322f; }
+    </style>
+</head>
+<body class="bg-solar-base03 text-solar-base0 min-h-screen">
+
+<!-- ─── Header ─── -->
+<div class="bg-solar-base02 border-b border-solar-base01 px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4">
+        <h1 class="text-xl font-bold text-solar-cyan">🦙 Llama.cpp Dashboard</h1>
+        <div class="h-5 w-px bg-solar-base01"></div>
+        <div class="flex items-center text-sm">
+          <span id="header-status-dot" class="status-dot status-err"></span>
+          <span id="header-server" class="text-solar-base1 font-mono">—</span>
+        </div>
+        <div class="h-5 w-px bg-solar-base01"></div>
+        <div class="text-sm">
+          <span class="text-solar-base1">Model:</span>
+          <span id="header-model" class="text-solar-base0 font-medium ml-1">—</span>
+        </div>
+    </div>
+    <div id="header-right"></div>
+</div>
+
+<!-- ─── Tabs ─── -->
+<div class="bg-solar-base02 border-b border-solar-base01 px-6 flex space-x-1 overflow-x-auto">
+    <button onclick="switchTab('metrics')" id="tab-metrics"
+            class="px-5 py-3 text-sm font-medium rounded-t-lg transition-colors bg-solar-base03 text-solar-cyan border-t border-x border-solar-base01 -mb-px">Metrics</button>
+    <button onclick="switchTab('models')" id="tab-models"
+            class="px-5 py-3 text-sm font-medium rounded-t-lg transition-colors text-solar-base1 hover:text-solar-base0 bg-solar-base02 hover:bg-solar-base01">Models</button>
+    <button onclick="switchTab('slots')" id="tab-slots"
+            class="px-5 py-3 text-sm font-medium rounded-t-lg transition-colors text-solar-base1 hover:text-solar-base0 bg-solar-base02 hover:bg-solar-base01">Slots</button>
+</div>
+
+<!-- ─── Content ─── -->
+<div class="max-w-5xl mx-auto p-6">
+
+    <!-- ═══ Metrics Tab ═══ -->
+    <div id="pane-metrics" class="space-y-6">
+        <!-- Row 1: Total Tokens + Requests + Peak Context -->
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Total Tokens</div>
+                <div id="stat-total" class="text-3xl font-bold text-solar-yellow font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">cumulative</div>
+            </div>
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Active</div>
+                <div id="stat-req-proc" class="text-3xl font-bold text-solar-cyan font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">processing</div>
+            </div>
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Waiting</div>
+                <div id="stat-req-def" class="text-3xl font-bold text-solar-violet font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">deferred</div>
+            </div>
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Peak Ctx</div>
+                <div id="stat-n-tokens-max" class="text-3xl font-bold text-solar-orange font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">high watermark</div>
+            </div>
+        </div>
+
+        <!-- Row 2: Throughput -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Prompt Throughput</div>
+                <div id="stat-prompt-tps" class="text-3xl font-bold text-solar-cyan font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">tokens / sec (avg)</div>
+            </div>
+            <div class="bg-solar-base02 border border-solar-base01 rounded-lg p-5 text-center">
+                <div class="text-xs uppercase tracking-wider text-solar-base1 mb-1">Gen Throughput</div>
+                <div id="stat-gen-tps" class="text-3xl font-bold text-solar-green font-mono">—</div>
+                <div class="text-xs text-solar-base1 mt-1">tokens / sec (avg)</div>
+            </div>
+        </div>
+
+        <!-- Charts -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-solar-base02 rounded-lg border border-solar-base01 p-5">
+                <h2 class="text-lg font-semibold text-solar-cyan mb-1">Prompt Tokens / sec</h2>
+                <p class="text-xs text-solar-base1 mb-3">Last 5 minutes</p>
+                <canvas id="chart-prompt-tps" height="220"></canvas>
+            </div>
+            <div class="bg-solar-base02 rounded-lg border border-solar-base01 p-5">
+                <h2 class="text-lg font-semibold text-solar-green mb-1">Gen Tokens / sec</h2>
+                <p class="text-xs text-solar-base1 mb-3">Last 5 minutes</p>
+                <canvas id="chart-gen-tps" height="220"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══ Models Tab ═══ -->
+    <div id="pane-models" class="hidden space-y-4">
+        <div class="flex items-center justify-between mb-2">
+            <h2 class="text-lg font-semibold text-solar-base0">Available Models</h2>
+            <button id="unload-all-btn"
+                    class="px-4 py-2 bg-solar-red text-white rounded text-sm font-medium hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                    onclick="unloadAllModels()">⏻ Unload All Models</button>
+        </div>
+        <div id="models-list" class="space-y-3"></div>
+        <p id="models-empty" class="text-solar-base1 text-center py-8 hidden">No models found.</p>
+        <p id="models-error" class="text-solar-red text-center py-8 hidden">Failed to load models.</p>
+    </div>
+
+    <!-- ═══ Slots Tab ═══ -->
+    <div id="pane-slots" class="hidden space-y-4">
+        <div id="slots-list" class="space-y-3"></div>
+        <p id="slots-empty" class="text-solar-base1 text-center py-8 hidden">No slot data available.</p>
+        <p id="slots-error" class="text-solar-red text-center py-8 hidden">Failed to load slots.</p>
+    </div>
+</div>
+
+<!-- ─── Toast ─── -->
+<div id="toast" class="fixed bottom-6 right-6 bg-solar-green text-solar-base03 px-5 py-3 rounded-lg shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none z-50 font-medium">
+</div>
+
+<script>
+window.LLAMA_SERVER = "{{ llama_server }}";
+const UPDATE_INTERVAL = 5000;
+let currentTab = 'metrics';
+let modelsCache = [];
+let pendingLoads = new Set();
+let chartPromptTps = null;
+let chartGenTps = null;
+let serverConnected = false;
+
+const statusBadges = {
+    'loaded':   'bg-solar-green/20 text-solar-green border-solar-green/30',
+    'loading':  'bg-solar-yellow/20 text-solar-yellow border-solar-yellow/30',
+    'sleeping': 'bg-solar-violet/20 text-solar-violet border-solar-violet/30',
+    'unloaded': 'bg-solar-base01/20 text-solar-base1 border-solar-base01/30',
+};
+
+/* ── Toast ── */
+function showToast(msg, isError) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.className = 'fixed bottom-6 right-6 px-5 py-3 rounded-lg shadow-lg transform transition-all duration-300 z-50 font-medium ' +
+        (isError ? 'bg-solar-red text-white' : 'bg-solar-green text-solar-base03');
+    requestAnimationFrame(() => el.classList.remove('translate-y-20', 'opacity-0'));
+    setTimeout(() => el.classList.add('translate-y-20', 'opacity-0'), 3000);
+}
+
+/* ── Header status ── */
+function updateHeader() {
+    const dot = document.getElementById('header-status-dot');
+    const srv = document.getElementById('header-server');
+    const mdl = document.getElementById('header-model');
+
+    if (serverConnected) {
+        dot.className = 'status-dot status-ok';
+        srv.textContent = window.LLAMA_SERVER || 'unknown';
+        srv.className = 'text-solar-green font-mono text-sm';
+    } else {
+        dot.className = 'status-dot status-err';
+        srv.textContent = 'disconnected';
+        srv.className = 'text-solar-red font-mono text-sm';
+    }
+
+    const loaded = modelsCache.find(m => m.status?.value === 'loaded');
+    if (loaded) {
+        const meta = loaded.meta || {};
+        const params = meta.n_params ? ` · ${(meta.n_params/1e9).toFixed(1)}B` : '';
+        mdl.textContent = loaded.id.split('/').pop() + params;
+    } else {
+        mdl.textContent = 'none';
+    }
+}
+
+/* ── Tabs ── */
+function switchTab(tab) {
+    currentTab = tab;
+    for (const id of ['models','metrics','slots']) {
+        const btn = document.getElementById('tab-'+id);
+        const pane = document.getElementById('pane-'+id);
+        if (id === tab) {
+            btn.className = 'px-5 py-3 text-sm font-medium rounded-t-lg transition-colors bg-solar-base03 text-solar-cyan border-t border-x border-solar-base01 -mb-px';
+            pane.classList.remove('hidden');
+        } else {
+            btn.className = 'px-5 py-3 text-sm font-medium rounded-t-lg transition-colors text-solar-base1 hover:text-solar-base0 bg-solar-base02 hover:bg-solar-base01';
+            pane.classList.add('hidden');
+        }
+    }
+}
+
+/* ── Formatting ── */
+function fmtNum(n) {
+    if (n == null || isNaN(n)) return '—';
+    if (n >= 1e9) return (n/1e9).toFixed(2)+' B';
+    if (n >= 1e6) return (n/1e6).toFixed(2)+' M';
+    if (n >= 1e3) return (n/1e3).toFixed(1)+' K';
+    return parseInt(n).toLocaleString();
+}
+function humanSize(b) {
+    if (!b) return '—';
+    const u = ['B','KB','MB','GB']; let i=0;
+    while (b>=1024 && i<u.length-1) { b/=1024; i++; }
+    return b.toFixed(1)+' '+u[i];
+}
+function esc(s) { return s.replace(/'/g, "\\'"); }
+
+/* ═══════════════ Models ═══════════════ */
+async function loadModels() {
+    const container = document.getElementById('models-list');
+    const empty = document.getElementById('models-empty');
+    const error = document.getElementById('models-error');
+    try {
+        const resp = await fetch('/api/models');
+        if (!resp.ok) throw new Error(resp.statusText);
+        const data = await resp.json();
+        modelsCache = data.data || [];
+
+        const loadedIds = new Set(modelsCache.filter(m => m.status?.value === 'loaded').map(m => m.id));
+        for (const id of Array.from(pendingLoads)) {
+            if (loadedIds.has(id) || !modelsCache.find(m => m.id === id)) pendingLoads.delete(id);
+        }
+        for (const m of modelsCache) { if (m.status?.value === 'loading') pendingLoads.add(m.id); }
+
+        serverConnected = true;
+        updateHeader();
+
+        container.innerHTML = '';
+        empty.classList.add('hidden');
+        error.classList.add('hidden');
+        if (!modelsCache.length) { empty.classList.remove('hidden'); return; }
+
+        for (const model of modelsCache) {
+            const st = model.status?.value || 'unloaded';
+            const isActive   = st === 'loaded' || st === 'sleeping';
+            const isFailed   = model.status?.failed === true;
+            const isPending  = pendingLoads.has(model.id);
+            const meta = model.meta || {};
+            const ctxTrain  = meta.n_ctx_train || null;
+            const ctxActive = meta.n_ctx || null;
+            const params = meta.n_params ? (meta.n_params/1e9).toFixed(1)+'B' : null;
+            const size   = meta.size ? humanSize(meta.size) : null;
+            const label  = isFailed ? 'failed' : st;
+            const badge  = statusBadges[label] || statusBadges['unloaded'];
+            const ctxTrainStr = ctxTrain ? ctxTrain.toLocaleString() : null;
+            const ctxActiveStr = ctxActive ? ctxActive.toLocaleString() : null;
+
+            const card = document.createElement('div');
+            card.className = 'bg-solar-base02 border border-solar-base01 rounded-lg p-4';
+            card.innerHTML = `
+                <div class="flex flex-col sm:flex-row sm:items-start gap-4">
+                    <div class="flex-1 min-w-0">
+                        <div class="flex items-center gap-3 flex-wrap">
+                            <span class="font-semibold text-solar-base0 text-lg break-all">${model.id}</span>
+                            <span class="text-xs px-2 py-0.5 rounded border font-mono ${badge}">${label}${
+                                isPending ? ' <span class="spinner inline-block w-3 h-3 border border-current border-t-transparent rounded-full align-middle ml-1"></span>' : ''
+                            }</span>
+                            ${isFailed ? `<span class="text-xs text-solar-red">exit ${model.status.exit_code ?? '?'}</span>` : ''}
+                        </div>
+                        <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-solar-base1">
+                            ${ctxTrainStr ? `<span>📐 ctx train: <span class="text-solar-base0 font-mono">${ctxTrainStr}</span></span>` : ''}
+                            ${ctxActiveStr ? `<span>⚡ ctx active: <span class="text-solar-base0 font-mono">${ctxActiveStr}</span></span>` : ''}
+                            ${params ? `<span>⚙️ params: <span class="text-solar-base0">${params}</span></span>` : ''}
+                            ${size   ? `<span>💾 size: <span class="text-solar-base0">${size}</span></span>` : ''}
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button onclick="loadModel('${esc(model.id)}')"
+                            class="px-4 py-2 rounded text-sm font-medium transition ${
+                                isActive && !isPending ? 'bg-solar-base01/40 text-solar-base1 cursor-not-allowed' : 'bg-solar-green text-solar-base03 hover:opacity-90'
+                            }" ${isActive && !isPending ? 'disabled' : ''}>Load</button>
+                        <button onclick="unloadModel('${esc(model.id)}')"
+                            class="px-4 py-2 rounded text-sm font-medium transition ${
+                                isActive ? 'bg-solar-red text-white hover:opacity-90' : 'bg-solar-base01/40 text-solar-base1 cursor-not-allowed'
+                            }" ${!isActive ? 'disabled' : ''}>Unload</button>
+                    </div>
+                </div>`;
+            container.appendChild(card);
+        }
+        updateUnloadAllBtn();
+    } catch (e) {
+        console.error(e);
+        serverConnected = false;
+        updateHeader();
+        container.innerHTML = '';
+        empty.classList.add('hidden');
+        error.classList.remove('hidden');
+    }
+}
+
+async function loadModel(id) {
+    pendingLoads.add(id);
+    await loadModels();
+    try {
+        const r = await fetch('/api/models/load', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:id}) });
+        const d = await r.json();
+        if (d.success) { showToast('Loading: '+id, false); }
+        else { showToast('Failed: '+(d.error||''), true); pendingLoads.delete(id); await loadModels(); }
+    } catch(e) { pendingLoads.delete(id); showToast('Error loading '+id, true); await loadModels(); }
+}
+
+async function unloadModel(id) {
+    try { await fetch('/api/models/unload', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:id}) }); showToast('Unloaded: '+id, false); }
+    catch(e) { showToast('Error unloading '+id, true); }
+    await loadModels();
+}
+
+async function unloadAllModels() {
+    const btn = document.getElementById('unload-all-btn');
+    btn.disabled = true;
+    try {
+        const r = await fetch('/api/models/unload-all', { method:'POST' });
+        const d = await r.json();
+        const n = d.unloaded?.length || 0;
+        showToast(n>0 ? 'Unloaded '+n+' model(s)' : 'No models to unload', n===0);
+        await loadModels();
+    } catch(e) { showToast('Error unloading all', true); }
+    finally { updateUnloadAllBtn(); }
+}
+
+function updateUnloadAllBtn() {
+    const btn = document.getElementById('unload-all-btn');
+    if (btn) btn.disabled = !modelsCache.some(m => m.status?.value==='loaded' || m.status?.value==='sleeping');
+}
+
+/* ═══════════════ Metrics ═══════════════ */
+
+function updateLineChart(inst, canvasId, data, color, label) {
+    if (!data || !data.length) return inst;
+    const labels = data.map((_, i) => i%12===0 ? Math.floor((data.length-1-i)*5/60)+'m ago' : '');
+    const values = data.map(d => d.v);
+    if (!inst) {
+        const ctx = document.getElementById(canvasId).getContext('2d');
+        inst = new Chart(ctx, {
+            type: 'line',
+            data: { labels, datasets: [{
+                label, data: values,
+                borderColor: color, backgroundColor: color+'18',
+                borderWidth: 2, fill: true, tension: 0.35,
+                pointRadius: 0, pointHitRadius: 8,
+            }]},
+            options: {
+                responsive: true, maintainAspectRatio: false, animation: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        backgroundColor:'#073642', titleColor:'#93a1a1', bodyColor:'#fdf6e3',
+                        borderColor:'#586e75', borderWidth:1,
+                        callbacks: { label: c => c.parsed.y.toFixed(1)+' tok/s' },
+                    },
+                },
+                scales: {
+                    x: { ticks: { color:'#586e75', font:{size:10}, maxTicksLimit:7, callback: (_,i) => i%12===0?labels[i]:'' }, grid: { color:'rgba(88,110,117,0.15)' } },
+                    y: { ticks: { color:'#586e75', font:{size:10} }, grid: { color:'rgba(88,110,117,0.15)' }, beginAtZero: true },
+                },
+            },
+        });
+        return inst;
+    }
+    inst.data.labels = labels;
+    inst.data.datasets[0].data = values;
+    inst.update('none');
+    return inst;
+}
+
+async function updateMetrics() {
+    try {
+        const [sr, hr] = await Promise.all([ fetch('/api/metrics/summary'), fetch('/api/metrics/history') ]);
+        const s = await sr.json();
+        const h = await hr.json();
+
+        document.getElementById('stat-total').textContent            = fmtNum(s.total_tokens || 0);
+        document.getElementById('stat-req-proc').textContent         = s.requests_processing != null ? s.requests_processing : '—';
+        document.getElementById('stat-req-def').textContent          = s.requests_deferred   != null ? s.requests_deferred   : '—';
+        document.getElementById('stat-prompt-tps').textContent       = s.prompt_tps_avg != null ? s.prompt_tps_avg.toFixed(1) : '—';
+        document.getElementById('stat-gen-tps').textContent          = s.gen_tps_avg    != null ? s.gen_tps_avg.toFixed(1)    : '—';
+        document.getElementById('stat-n-tokens-max').textContent     = fmtNum(s.n_tokens_max || 0);
+
+        chartPromptTps = updateLineChart(chartPromptTps, 'chart-prompt-tps', h.prompt_tps||[], '#268bd2', 'Prompt tok/s');
+        chartGenTps    = updateLineChart(chartGenTps,    'chart-gen-tps',    h.gen_tps||[],    '#859900', 'Gen tok/s');
+    } catch(e) { console.error(e); }
+}
+
+/* ═══════════════ Slots ═══════════════ */
+async function loadSlots() {
+    const container = document.getElementById('slots-list');
+    const empty = document.getElementById('slots-empty');
+    const error = document.getElementById('slots-error');
+    try {
+        const resp = await fetch('/api/slots');
+        if (!resp.ok) throw new Error(resp.statusText);
+        const slots = await resp.json();
+        container.innerHTML = '';
+        empty.classList.add('hidden');
+        error.classList.add('hidden');
+        if (!Array.isArray(slots) || !slots.length) { empty.classList.remove('hidden'); return; }
+        for (const slot of slots) {
+            const busy = slot.is_processing;
+            const card = document.createElement('div');
+            card.className = 'bg-solar-base02 border border-solar-base01 rounded-lg p-4';
+            card.innerHTML = `
+                <div class="flex items-center justify-between mb-2">
+                    <span class="font-semibold text-solar-cyan">Slot ${slot.id}</span>
+                    <span class="text-xs px-2 py-0.5 rounded border ${busy?'bg-solar-yellow/20 text-solar-yellow border-solar-yellow/30':'bg-solar-green/20 text-solar-green border-solar-green/30'}">${busy?'busy':'idle'}</span>
+                </div>
+                <div class="text-sm text-solar-base1 space-y-1">
+                    <div>Ctx: <span class="text-solar-base0">${(slot.n_ctx||0).toLocaleString()}</span></div>
+                    <div>Speculative: <span class="text-solar-base0">${slot.speculative?'yes':'no'}</span></div>
+                </div>`;
+            container.appendChild(card);
+        }
+    } catch(e) {
+        console.error(e);
+        container.innerHTML = '';
+        empty.classList.add('hidden');
+        error.classList.remove('hidden');
+    }
+}
+
+/* ── Init ── */
+loadModels(); updateMetrics(); loadSlots();
+setInterval(loadModels, UPDATE_INTERVAL);
+setInterval(updateMetrics, UPDATE_INTERVAL);
+setInterval(loadSlots, UPDATE_INTERVAL);
+</script>
+</body>
+</html>
